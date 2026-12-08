@@ -684,6 +684,41 @@ uji('perangkatSemua: 11 kelas + wali + perangkat dalam 1 panggilan; siswa ditola
   assert.ok(/berwenang/.test(W.err(W.siswaToken('1003'), 'perangkatSemua', {})));
   assert.strictEqual(W.ok(W.guru('admin@smplabscira.sch.id'), 'perangkatSemua', {}).length, 11);
 });
+uji('Fase 2 bukuNilai: semua kelas diampu dalam 1 panggilan, tanpa PIN/catatan; siswa ditolak', function () {
+  W.resetStat();
+  var b = W.ok(G1, 'bukuNilai', { config_id: CFG1.config_id });
+  assert.deepStrictEqual(b.kelas.map(function (k) { return k.class_id; }), CFG1.kelas_diampu.slice().sort());
+  var a = b.kelas.filter(function (k) { return k.class_id === '7A'; })[0];
+  assert.ok(a.siswa.length > 0 && a.tugas.length > 0 && a.nilai.length > 0);
+  var js = JSON.stringify(b); assert.ok(js.indexOf('pin_awal') < 0 && js.indexOf('pin_akses_hash') < 0 && js.indexOf('catatan_guru') < 0);
+  ['04_Master_Tugas', '05_Nilai_Pengumpulan'].forEach(function (n) { assert.ok(W.sheet(n).reads <= 1, n); });
+  assert.ok(/[0-9]{2}\/[0-9]{2}\/[0-9]{4}/.test(b.waktu));
+  assert.ok(/berwenang/.test(W.err(W.siswaToken('1003'), 'bukuNilai', { config_id: CFG1.config_id })));
+  assert.ok(/akses/.test(W.err(G2, 'bukuNilai', { config_id: CFG1.config_id })));
+});
+uji('Fase 2 imporNilai: membuat tugas + mengisi nilai; validasi dulu sebelum menulis', function () {
+  var A = siswaId('Andi Pratama'), B = siswaId('Budi Santoso');
+  var t0 = W.baris('04_Master_Tugas').length;
+  assert.ok(/0–100/.test(W.err(G1, 'imporNilai', { config_id: CFG1.config_id, class_id: '7A', tugas: [{ judul_tugas: 'X', kategori: 'formatif' }], baris: [{ student_id: A, nilai: ['120'] }] })));
+  assert.strictEqual(W.baris('04_Master_Tugas').length, t0, 'tidak ada tugas dibuat saat validasi gagal');
+  assert.ok(/kelas 7A/.test(W.err(G1, 'imporNilai', { config_id: CFG1.config_id, class_id: '7A', tugas: [{ judul_tugas: 'X' }], baris: [{ student_id: siswaId('Eka Putri'), nilai: ['80'] }] })));
+  var r = W.ok(G1, 'imporNilai', { config_id: CFG1.config_id, class_id: '7A',
+    tugas: [{ judul_tugas: 'Impor Tugas 1', kategori: 'formatif', bab_label: 'Bab 3' }, { judul_tugas: 'Impor ATS', kategori: 'ats', bab_label: 'Tanpa Bab', lacak_pengumpulan: false }],
+    baris: [{ student_id: A, nilai: ['85,5', '90'] }, { student_id: B, nilai: ['B', ''] }] });
+  assert.strictEqual(r.tugas.length, 2); assert.strictEqual(r.sel, 3); assert.ok(r.rekap);
+  assert.strictEqual(r.tugas[1].kategori, 'ats'); assert.strictEqual(r.tugas[1].lacak_pengumpulan, false);
+  var k = W.ok(G1, 'kelas', { config_id: CFG1.config_id, class_id: '7A' });
+  var nA = k.nilai.filter(function (n) { return n.assignment_id === r.tugas[0].assignment_id && n.student_id === A; })[0];
+  assert.strictEqual(nA.nilai, 85.5); assert.strictEqual(nA.status, 'T');
+  var nB = k.nilai.filter(function (n) { return n.assignment_id === r.tugas[0].assignment_id && n.student_id === B; })[0];
+  assert.strictEqual(nB.status, 'B');
+  var r2 = W.ok(G1, 'imporNilai', { config_id: CFG1.config_id, class_id: '7A', tugas: [{ judul_tugas: 'Impor Terlambat', kategori: 'praktik', bab_label: 'Bab 1' }],
+    baris: [{ student_id: A, nilai: [{ nilai: 70, status: 'L' }] }] });
+  var k2 = W.ok(G1, 'kelas', { config_id: CFG1.config_id, class_id: '7A' });
+  var nL = k2.nilai.filter(function (n) { return n.assignment_id === r2.tugas[0].assignment_id; })[0];
+  assert.strictEqual(nL.nilai, 70); assert.strictEqual(nL.status, 'L');
+  assert.strictEqual(W.lockStat.bersarang, 0);
+});
 uji('portal siswa menampilkan PJ Mapel (nama + WA) untuk mapel yang cocok', function () {
   var p = W.ok(W.siswaToken('1003'), 'siswaPortal', {});
   var sr = p.mapel.filter(function (m) { return m.mata_pelajaran === 'Seni Rupa'; })[0];

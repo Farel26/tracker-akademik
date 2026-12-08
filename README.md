@@ -21,6 +21,12 @@ Portal nilai, jurnal kelas, dan checklist tugas siswa untuk kelas 7A–7G dan 8A
 - Portal siswa checklist: angka nilai **tidak dikirim** dari server kecuali guru mengizinkan.
 - Tutorial interaktif saat pertama login.
 
+## Fitur Fase 2
+
+- **Impor dari Excel**: membaca file Tracker Nilai lama (format kode `S:1`/`P:1`/`PK`, maupun tabel biasa), mencocokkan siswa lewat NIS/nama, membuat tugas beserta nilai dan status pengumpulan.
+- **Export Buku Nilai (.xlsx)**: sheet Pengaturan, Rekap (dengan agregat Kelas 7/8/Seluruh), dan satu tab per kelas lengkap dengan rata-rata, nilai akhir, dan status tuntas.
+- **Export Rekap Jurnal Kelas** (PDF/Excel) per kelas, jenjang, atau semua; per bulan atau semester.
+
 ## Isi repo
 
 | File | Fungsi |

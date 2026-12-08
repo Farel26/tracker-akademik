@@ -126,7 +126,9 @@ var AKSI_ = {
   resetPinSiswa: [aksiResetPinSiswa_, GURU_],
   sinkronSiswa: [aksiSinkronSiswa_, ADMIN_],
   diagnostik: [aksiDiagnostik_, ADMIN_],
-  siswaPortal: [aksiSiswaPortal_, SISWA_]
+  siswaPortal: [aksiSiswaPortal_, SISWA_],
+  bukuNilai: [aksiBukuNilai_, GURU_],
+  imporNilai: [aksiImporNilai_, GURU_]
 };
 
 /** Satu pintu untuk semua panggilan dari frontend: google.script.run.api(aksi, token, data) */
@@ -1497,6 +1499,90 @@ function aksiSiswaPortal_(user) {
     kelas: { nama: mk.nama_kelas || ('Kelas ' + cid), wali: [mk.wali_kelas_1, mk.wali_kelas_2].filter(String).join(' & ') },
     mapel: mapel
   };
+}
+
+/* =================================================================== *
+ *  FASE 2 — BUKU NILAI LENGKAP & IMPOR EXCEL
+ * =================================================================== */
+
+/** Semua kelas yang diampu satu konfigurasi dalam satu panggilan (untuk export Buku Nilai .xlsx). Tidak memuat PIN. */
+function aksiBukuNilai_(user, d) {
+  var cfg = cfgAkses_(user, d.config_id);
+  var perKelas = siswaAktifPerKelas_();
+  var mkAll = master_('01_Master_Kelas').rows;
+  var tugasAll = tabel_('04_Master_Tugas').rows.filter(function (r) { return r.config_id === cfg.config_id && !ya_(r.is_deleted); }).map(tugasObj_);
+  var idT = {};
+  tugasAll.forEach(function (t) { idT[t.assignment_id] = true; });
+  var nilaiAll = tabel_('05_Nilai_Pengumpulan').rows.filter(function (r) { return idT[r.assignment_id]; }).map(nilaiObj_);
+  var kelas = KELAS.filter(function (k) { return cfg.kelas_diampu.indexOf(k) >= 0; }).map(function (cid) {
+    var mk = mkAll.filter(function (r) { return r.class_id === cid; })[0] || { class_id: cid, nama_kelas: 'Kelas ' + cid };
+    var siswa = (perKelas[cid] || []).map(siswaObj_).map(function (s) { delete s.catatan_guru; delete s.catatan_publik; return s; });
+    var tugas = tugasAll.filter(function (t) { return t.class_id === cid; }).sort(function (a, b) { return a.urutan - b.urutan; });
+    var idK = {};
+    tugas.forEach(function (t) { idK[t.assignment_id] = true; });
+    var nilai = nilaiAll.filter(function (n) { return idK[n.assignment_id] && (n.nilai !== null || n.status); }).map(function (n) {
+      return { assignment_id: n.assignment_id, student_id: n.student_id, nilai: n.nilai, status: n.status };
+    });
+    return { class_id: cid, kelas: kelasInfo_(mk, siswa.length), siswa: siswa, tugas: tugas, nilai: nilai };
+  });
+  return { cfg: cfg, kelas: kelas, waktu: Utilities.formatDate(new Date(), CONFIG.TZ, 'dd/MM/yyyy HH:mm') };
+}
+
+/**
+ * Impor dari Excel ke satu kelas: membuat tugas baru lalu mengisi nilainya.
+ * d = { config_id, class_id, tugas:[{judul_tugas, kategori, bab_label, lacak_pengumpulan}], baris:[{student_id, nilai:[v per tugas]}] }
+ * v: angka 0–100 (koma boleh), huruf T/L/B, atau kosong. Semua nilai divalidasi dulu sebelum apa pun ditulis.
+ */
+function aksiImporNilai_(user, d) {
+  var cfg = cfgAkses_(user, d.config_id);
+  var cid = String(d.class_id || '');
+  kelasAkses_(cfg, cid);
+  var tugas = Array.isArray(d.tugas) ? d.tugas : [];
+  var baris = Array.isArray(d.baris) ? d.baris : [];
+  if (!tugas.length) throw new Error('Tidak ada kolom tugas untuk diimpor.');
+  if (tugas.length > 60) throw new Error('Maksimal 60 kolom tugas per impor.');
+  var sid = {};
+  (siswaAktifPerKelas_()[cid] || []).forEach(function (s) { sid[s.student_id] = true; });
+  tugas.forEach(function (t, j) { if (!String(t.judul_tugas || '').trim()) throw new Error('Judul kolom ke-' + (j + 1) + ' kosong.'); });
+  var dipakai = {};
+  baris.forEach(function (b, i) {
+    if (!sid[b.student_id]) throw new Error('Siswa pada baris ' + (i + 1) + ' tidak ada di kelas ' + cid + '.');
+    if (dipakai[b.student_id]) throw new Error('Siswa yang sama muncul dua kali (baris ' + (i + 1) + ').');
+    dipakai[b.student_id] = true;
+    (b.nilai || []).forEach(function (v, j) {
+      if (v && typeof v === 'object') {
+        if (v.status && STATUS_VALID.indexOf(String(v.status).toUpperCase()) < 0) throw new Error('Status pada baris ' + (i + 1) + ' harus T, L, atau B.');
+        v = v.nilai;
+      }
+      var x = String(v == null ? '' : v).trim();
+      if (x === '' || /^[TLBtlb]$/.test(x)) return;
+      var n = angka_(x);
+      if (isNaN(n) || n < 0 || n > 100) throw new Error('Nilai "' + x + '" pada baris ' + (i + 1) + ', kolom "' + tugas[j].judul_tugas + '" harus 0–100 atau T/L/B.');
+    });
+  });
+  var dibuat = kunci_(function () {
+    var t04 = tabel_('04_Master_Tugas'), urutMax = {};
+    var baru = tugas.map(function (t) { return tugasBaruObj_(user, cfg, cid, t, t04, urutMax); });
+    tambahBanyak_(t04, baru);
+    bersihCache_();
+    return baru;
+  });
+  var items = [];
+  baris.forEach(function (b) {
+    (b.nilai || []).forEach(function (v, j) {
+      if (!dibuat[j]) return;
+      if (v && typeof v === 'object') {
+        var it = { assignment_id: dibuat[j].assignment_id, student_id: b.student_id, nilai: v.nilai == null ? '' : String(v.nilai) };
+        if (v.status) it.status = String(v.status).toUpperCase();
+        items.push(it); return;
+      }
+      var x = String(v == null ? '' : v).trim();
+      if (x === '') return;
+      items.push({ assignment_id: dibuat[j].assignment_id, student_id: b.student_id, nilai: x });
+    });
+  });
+  var hasil = items.length ? aksiNilaiBatch_(user, { config_id: cfg.config_id, class_id: cid, items: items }) : { rekap: null };
+  return { tugas: dibuat.map(tugasObj_), sel: items.length, rekap: hasil.rekap };
 }
 
 /* =================================================================== *
