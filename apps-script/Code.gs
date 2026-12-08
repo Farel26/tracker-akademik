@@ -48,7 +48,7 @@ var MAPEL_SARAN = ['Pendidikan Agama Islam dan Budi Pekerti', 'Pendidikan Pancas
 var SKEMA = {
   '00_Konfigurasi': ['config_id', 'nama_sekolah', 'tahun_pelajaran', 'semester', 'mata_pelajaran', 'nama_guru', 'email_guru',
     'kktp', 'bm_dihitung_nol', 'bobot_formatif', 'bobot_sumatif', 'bobot_praktik', 'bobot_ats', 'bobot_asas',
-    'tampilkan_nilai_siswa', 'updated_at', 'kelas_diampu', 'is_deleted'],
+    'tampilkan_nilai_siswa', 'updated_at', 'kelas_diampu', 'is_deleted', 'sheet_id', 'sheet_url'],
   '01_Master_Kelas': ['class_id', 'nama_kelas', 'jenjang', 'wali_kelas_1', 'wa_wali_1', 'wali_kelas_2', 'wa_wali_2',
     'jumlah_siswa_aktif', 'status_aktif'],
   '02_Perangkat_Kelas': ['perangkat_id', 'class_id', 'jabatan', 'mata_pelajaran', 'student_id', 'nama_lengkap', 'no_whatsapp',
@@ -128,7 +128,8 @@ var AKSI_ = {
   diagnostik: [aksiDiagnostik_, ADMIN_],
   siswaPortal: [aksiSiswaPortal_, SISWA_],
   bukuNilai: [aksiBukuNilai_, GURU_],
-  imporNilai: [aksiImporNilai_, GURU_]
+  imporNilai: [aksiImporNilai_, GURU_],
+  sheetSinkron: [function (u, d) { return aksiSheetSinkron_(u, d); }, GURU_]
 };
 
 /** Satu pintu untuk semua panggilan dari frontend: google.script.run.api(aksi, token, data) */
@@ -142,7 +143,11 @@ function api(aksi, token, data) {
     var def = AKSI_[aksi];
     if (!def) throw new Error('Aksi tidak dikenal: ' + aksi);
     if (def[1].indexOf(user.peran) < 0) throw new Error('Anda tidak berwenang untuk aksi ini.');
-    return ok_(def[0](user, data, token));
+    var kait = (typeof KAIT_SINKRON !== 'undefined') ? KAIT_SINKRON[aksi] : null;
+    if (kait && kait.sebelum) sinkronAman_(aksi + ':sebelum', function () { kait.sebelum(user, data); });
+    var hasil = def[0](user, data, token);
+    if (kait && kait.sesudah) sinkronAman_(aksi + ':sesudah', function () { kait.sesudah(user, data, hasil); });
+    return ok_(hasil);
   } catch (e) {
     return { ok: false, error: (e && e.message) ? e.message : String(e) };
   }
@@ -297,7 +302,7 @@ function tambahBanyak_(t, objs) {
   if (!objs.length) return;
   var awal = t.sh.getLastRow() + 1;
   t.sh.getRange(awal, 1, objs.length, t.h.length).setValues(objs.map(function (o) { return barisDari_(t, o); }));
-  objs.forEach(function (o, i) { o._row = awal + i; t.rows.push(o); });
+  objs.forEach(function (o, i) { o._row = awal + i; t.rows.push(o); if (t.v) t.v[o._row - 1] = barisDari_(t, o); });
 }
 
 /**
@@ -555,7 +560,7 @@ function cfgObj_(r) {
     config_id: r.config_id, nama_sekolah: r.nama_sekolah, tahun_pelajaran: r.tahun_pelajaran, semester: r.semester,
     mata_pelajaran: r.mata_pelajaran, nama_guru: r.nama_guru, email_guru: String(r.email_guru || '').toLowerCase(),
     kktp: isNaN(k) ? 75 : k, bm_dihitung_nol: ya_(r.bm_dihitung_nol), tampilkan_nilai_siswa: ya_(r.tampilkan_nilai_siswa),
-    kelas_diampu: daftar_(r.kelas_diampu), updated_at: r.updated_at
+    kelas_diampu: daftar_(r.kelas_diampu), updated_at: r.updated_at, sheet_id: r.sheet_id || '', sheet_url: r.sheet_url || ''
   };
   KATEGORI.forEach(function (c) { var b = angka_(r['bobot_' + c]); o['bobot_' + c] = isNaN(b) ? 0 : b; });
   return o;
@@ -1161,9 +1166,15 @@ function aksiNilaiBatch_(user, d) {
   var sid = {};
   (siswaAktifPerKelas_()[cid] || []).forEach(function (s) { sid[s.student_id] = true; });
 
-  return kunci_(function () {
-    var t04 = tabel_('04_Master_Tugas');
-    var t05 = tabel_('05_Nilai_Pengumpulan');
+  return kunci_(function () { return terapkanNilai_(user, cfg, cid, items, sid); });
+}
+
+/** Inti penyimpanan nilai. WAJIB dipanggil saat kunci_ sudah dipegang. opsi.t04/t05 boleh dibagi antarpanggilan. */
+function terapkanNilai_(user, cfg, cid, items, sid, opsi) {
+  opsi = opsi || {};
+  {
+    var t04 = opsi.t04 || tabel_('04_Master_Tugas');
+    var t05 = opsi.t05 || tabel_('05_Nilai_Pengumpulan');
     var tugasKelas = {};
     t04.rows.forEach(function (r) {
       if (r.config_id === cfg.config_id && r.class_id === cid && !ya_(r.is_deleted)) tugasKelas[r.assignment_id] = tugasObj_(r);
@@ -1211,8 +1222,9 @@ function aksiNilaiBatch_(user, d) {
 
     tulisBaris_(t05, ubahanList, baru);
     var rekap = segarkanRekap_([cfg], { kelas: [cid], t04: t04, t05: t05 })[0];
+    if (typeof SG_TABEL_ !== 'undefined') SG_TABEL_ = { t04: t04, t05: t05 };
     return { rekap: rekapObj_(rekap), tersimpan: items.length, waktu: now };
-  });
+  }
 }
 
 /* =================================================================== *

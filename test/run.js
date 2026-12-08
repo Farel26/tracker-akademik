@@ -97,7 +97,7 @@ uji('setup() membuat DB, 9 tab dengan header persis, tab bawaan dihapus', functi
   assert.deepStrictEqual(db.sheets.map(function (s) { return s.name; }), ['00_Konfigurasi', '01_Master_Kelas', '02_Perangkat_Kelas', '03_Master_Siswa',
     '04_Master_Tugas', '05_Nilai_Pengumpulan', '06_Jurnal_Kelas', '07_Rekap_Cache', '08_User_Onboarding']);
   var prd = {
-    '00_Konfigurasi': 'config_id,nama_sekolah,tahun_pelajaran,semester,mata_pelajaran,nama_guru,email_guru,kktp,bm_dihitung_nol,bobot_formatif,bobot_sumatif,bobot_praktik,bobot_ats,bobot_asas,tampilkan_nilai_siswa,updated_at,kelas_diampu,is_deleted',
+    '00_Konfigurasi': 'config_id,nama_sekolah,tahun_pelajaran,semester,mata_pelajaran,nama_guru,email_guru,kktp,bm_dihitung_nol,bobot_formatif,bobot_sumatif,bobot_praktik,bobot_ats,bobot_asas,tampilkan_nilai_siswa,updated_at,kelas_diampu,is_deleted,sheet_id,sheet_url',
     '01_Master_Kelas': 'class_id,nama_kelas,jenjang,wali_kelas_1,wa_wali_1,wali_kelas_2,wa_wali_2,jumlah_siswa_aktif,status_aktif',
     '02_Perangkat_Kelas': 'perangkat_id,class_id,jabatan,mata_pelajaran,student_id,nama_lengkap,no_whatsapp,catatan,updated_by,updated_at',
     '03_Master_Siswa': 'student_id,nis,nama_lengkap,class_id,no_urut,pin_akses_hash,catatan_guru,catatan_publik,status_aktif,pin_awal',
@@ -798,6 +798,114 @@ grup('10. performa & skala (35 siswa x beberapa tugas; ~370 siswa)');
   });
   uji('tidak pernah mengunci bersarang (nested lock) selama seluruh skenario', function () { assert.strictEqual(w.lockStat.bersarang, 0); });
 })();
+
+grup('11. sinkron dua arah Spreadsheet guru');
+(function () {
+  var w = dunia(); w.setup();
+  var g = w.guru('guru1@smplabscira.sch.id');
+  var cfg = w.ok(g, 'konfigurasiSimpan', dataCfg({ mata_pelajaran: 'Seni Rupa', kelas_diampu: ['7A'] }));
+  var c2 = w.ctx.sgCfg_(cfg.config_id);
+  var ss = function () { return w.spreadsheets[c2.sheet_id]; };
+  var tab = function () { return ss().getSheetByName('7A'); };
+  var sel = function (r, c) { return (tab().data[r - 1] || [])[c - 1]; };
+  var setSel = function (r, c, v) { tab().getRange(r, c, 1, 1).setValues([[v]]); };
+  var lupa = function () { w.ctx.sgLupakanCek_(cfg.config_id); };
+  var siswa = w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' }).siswa;
+  var A = siswa[0].student_id, B = siswa[1].student_id;
+  var rowOf = function (sid) { for (var r = 8; r < 60; r++) if (sel(r, 2) === sid) return r; return -1; };
+  var colOf = function (id) { var row = tab().data[2] || []; return row.indexOf(id) + 1; };
+  var T1, T2;
+  uji('konfigurasi baru otomatis membuat Sheet (Pengaturan, Rekap, tab kelas), dibagikan ke guru, URL tersimpan', function () {
+    assert.ok(c2.sheet_id && /docs.google.com/.test(c2.sheet_url));
+    assert.deepStrictEqual(ss().getSheets().map(function (x) { return x.name; }).sort(), ['7A', 'Pengaturan', 'Rekap']);
+    assert.deepStrictEqual(w.drive.editors[c2.sheet_id], ['guru1@smplabscira.sch.id']);
+    assert.strictEqual(ss().getSheetByName('Pengaturan').data[11][1], 75);
+    assert.ok(ss().named.KKTP && ss().named.BM_NOL && ss().named.BOBOT_ASAS);
+    assert.strictEqual(sel(7, 3), 'Nama Peserta Didik'); assert.strictEqual(sel(7, 7), 'Nilai Akhir');
+    assert.strictEqual(rowOf(A), 8);
+  });
+  uji('web -> Sheet: tugas baru (kolom + Pengumpulan, kode P:1, ID tersembunyi) dan nilai/status langsung tertulis', function () {
+    T1 = w.ok(g, 'tugasSimpan', { config_id: cfg.config_id, judul_tugas: 'Unsur Seni', kategori: 'praktik', bab_label: 'Bab 1', kelas: ['7A'] });
+    T2 = w.ok(g, 'tugasSimpan', { config_id: cfg.config_id, judul_tugas: 'ATS', kategori: 'ats', bab_label: 'Tanpa Bab', lacak_pengumpulan: false, kelas: ['7A'] });
+    var c1 = colOf(T1.assignment_id), cA = colOf(T2.assignment_id);
+    assert.ok(c1 > 10 && cA > 10 && cA < c1, 'ATS di depan, praktik sesudahnya');
+    assert.strictEqual(sel(6, c1), 'P:1'); assert.strictEqual(sel(6, c1 + 1), 'PK'); assert.strictEqual(sel(6, cA), 'ATS');
+    assert.ok(/^Unsur Seni\nBab 1$/.test(sel(7, c1)));
+    w.ok(g, 'nilaiBatch', { config_id: cfg.config_id, class_id: '7A', items: [{ assignment_id: T1.assignment_id, student_id: A, nilai: 88 },
+      { assignment_id: T1.assignment_id, student_id: B, status: 'B' }, { assignment_id: T2.assignment_id, student_id: A, nilai: 70 }] });
+    assert.strictEqual(sel(rowOf(A), c1), 88); assert.strictEqual(sel(rowOf(A), c1 + 1), 'Tepat Waktu');
+    assert.strictEqual(sel(rowOf(B), c1 + 1), 'Belum Mengumpulkan'); assert.strictEqual(sel(rowOf(A), cA), 70);
+    assert.ok(/^=IF\(/.test(sel(rowOf(A), 7)) && /BOBOT_PRAKTIK/.test(sel(rowOf(A), 7)) && /BOBOT_ATS/.test(sel(rowOf(A), 7)), 'rumus nilai akhir');
+    assert.ok(/BM_NOL/.test(sel(rowOf(A), 6)), 'rumus praktik memakai BM_NOL');
+  });
+  uji('tulis web sendiri tidak memicu tarik ulang (tidak ada baca tabel tambahan)', function () {
+    lupa(); w.resetStat();
+    w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' });
+    assert.ok(w.sheet('05_Nilai_Pengumpulan').reads <= 1);
+  });
+  uji('Sheet -> web: guru ubah nilai & status di Sheet, web membaca saat kelas dibuka', function () {
+    var c1 = colOf(T1.assignment_id);
+    setSel(rowOf(A), c1, 92); setSel(rowOf(A), c1 + 1, 'Terlambat'); setSel(rowOf(B), c1, 75); setSel(rowOf(B), c1 + 1, '');
+    lupa();
+    var k = w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' });
+    var na = k.nilai.filter(function (n) { return n.assignment_id === T1.assignment_id && n.student_id === A; })[0];
+    var nb = k.nilai.filter(function (n) { return n.assignment_id === T1.assignment_id && n.student_id === B; })[0];
+    assert.strictEqual(na.nilai, 92); assert.strictEqual(na.status, 'L');
+    assert.strictEqual(nb.nilai, 75); assert.strictEqual(nb.status, 'T', 'nilai tanpa status -> Tepat Waktu otomatis');
+    assert.strictEqual(sel(rowOf(B), c1 + 1), 'Tepat Waktu', 'status otomatis ditulis balik ke Sheet');
+    var t05 = w.baris('05_Nilai_Pengumpulan').filter(function (r) { return r.student_id === A && r.assignment_id === T1.assignment_id; })[0];
+    assert.strictEqual(t05.updated_by, 'sheet:guru1@smplabscira.sch.id');
+  });
+  uji('Sheet -> web: kolom baru (kode S:2 + judul) jadi tugas baru dengan nilainya; ID ditulis ke Sheet', function () {
+    var last = tab().data[6].length + 1;
+    setSel(6, last, 'S:2'); setSel(7, last, 'Ulangan Bab 2'); setSel(rowOf(A), last, 81);
+    lupa();
+    var k = w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' });
+    var t = k.tugas.filter(function (x) { return x.judul_tugas === 'Ulangan Bab 2'; })[0];
+    assert.ok(t); assert.strictEqual(t.kategori, 'sumatif'); assert.strictEqual(t.bab_label, 'Bab 2'); assert.strictEqual(t.lacak_pengumpulan, false);
+    assert.strictEqual(k.nilai.filter(function (n) { return n.assignment_id === t.assignment_id && n.student_id === A; })[0].nilai, 81);
+    assert.ok(colOf(t.assignment_id) > 0, 'ID tugas baru tertulis di baris tersembunyi');
+  });
+  uji('Sheet -> web: isian tidak valid diabaikan, KKTP/bobot di Pengaturan ikut tersimpan bila jumlah 100', function () {
+    var c1 = colOf(T1.assignment_id);
+    setSel(rowOf(A), c1, 'abc');
+    var p = ss().getSheetByName('Pengaturan'); p.getRange(12, 2, 1, 1).setValues([[80]]);
+    lupa(); w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' });
+    assert.strictEqual(w.ctx.sgCfg_(cfg.config_id).kktp, 80);
+    assert.strictEqual(w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' }).nilai.filter(function (n) { return n.assignment_id === T1.assignment_id && n.student_id === A; })[0].nilai, 92);
+    p.getRange(16, 2, 1, 1).setValues([[50]]);   // total bobot jadi 130 -> diabaikan
+    lupa(); w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' });
+    assert.strictEqual(w.ctx.sgCfg_(cfg.config_id).bobot_formatif, 20);
+  });
+  uji('web ubah pengaturan -> Sheet Pengaturan diperbarui, tidak ditimpa balik oleh nilai lama', function () {
+    var c = w.ctx.sgCfg_(cfg.config_id);
+    var d = dataCfg({ config_id: cfg.config_id, mata_pelajaran: 'Seni Rupa', kelas_diampu: ['7A', '7B'], kktp: 70 });
+    w.ok(g, 'konfigurasiSimpan', d);
+    assert.strictEqual(w.ctx.sgCfg_(cfg.config_id).kktp, 70);
+    assert.strictEqual(ss().getSheetByName('Pengaturan').data[11][1], 70);
+    assert.ok(ss().getSheetByName('7B'), 'tab kelas baru dibuat');
+    lupa(); w.ok(g, 'kelas', { config_id: cfg.config_id, class_id: '7A' });
+    assert.strictEqual(w.ctx.sgCfg_(cfg.config_id).kktp, 70);
+  });
+  uji('hapus tugas di web -> kolom hilang dari Sheet; siswaPortal menarik perubahan Sheet', function () {
+    w.ok(g, 'tugasHapus', { assignment_id: T2.assignment_id });
+    assert.strictEqual(colOf(T2.assignment_id), 0);
+    var c1 = colOf(T1.assignment_id); setSel(rowOf(A), c1, ''); setSel(rowOf(A), c1 + 1, 'Belum Mengumpulkan'); lupa();
+    var nisA = siswa[0].nis;
+    var p = w.ok(w.siswaToken(nisA), 'siswaPortal', {});
+    var t = p.mapel[0].tugas.filter(function (x) { return x.assignment_id === T1.assignment_id; })[0];
+    assert.strictEqual(t.status_checklist, 'belum');
+  });
+  uji('aksi sheetSinkron & siapkanSheetGuru (idempoten) + trigger berkala terpasang sekali', function () {
+    var r = w.ok(g, 'sheetSinkron', { config_id: cfg.config_id });
+    assert.strictEqual(r.sheet_id, c2.sheet_id);
+    w.ctx.siapkanSheetGuru(); w.ctx.siapkanSheetGuru();
+    assert.deepStrictEqual(w.drive.triggers, ['sinkronSemuaSheet']);
+    w.ctx.sinkronSemuaSheet();
+    assert.strictEqual(w.lockStat.bersarang, 0);
+  });
+})();
+
 uji('tidak ada kunci bersarang di skenario utama (dunia W)', function () { assert.strictEqual(W.lockStat.bersarang, 0); });
 uji('Bina Prestasi tidak pernah ditulis di skenario utama', function () { assert.strictEqual(W.bp.totalWrites(), 0); });
 

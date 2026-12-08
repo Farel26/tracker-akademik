@@ -20,6 +20,16 @@
 4. Deploy → New deployment → Web app. Execute as: **Me**. Who has access: **Anyone**.
 5. Tempel URL web app ke `index.html` repo ini (atribut `src` iframe).
 
+## Spreadsheet guru
+
+1. Tambahkan file `Sinkron.gs` ke proyek Apps Script.
+2. Jalankan `siapkanSheetGuru` dari editor, izinkan akses Drive & trigger. Fungsi ini:
+   - membuat Sheet untuk setiap pengaturan mapel yang belum punya, di folder "Tracker Akademik — Spreadsheet Guru",
+   - membagikannya (edit) ke email guru,
+   - memasang sinkron berkala 10 menit (`sinkronSemuaSheet`).
+   Bila waktu habis sebelum semua selesai, jalankan lagi; yang sudah ada tidak dibuat ulang.
+3. Pengaturan mapel baru otomatis mendapat Sheet saat disimpan di web.
+
 ## Mengubah kode
 
 Setelah `Code.gs` atau `Index.html` diubah: **Deploy → Manage deployments → Edit → Version: New version → Deploy**. URL tetap sama.

@@ -27,6 +27,13 @@ Portal nilai, jurnal kelas, dan checklist tugas siswa untuk kelas 7A–7G dan 8A
 - **Export Buku Nilai (.xlsx)**: sheet Pengaturan, Rekap (dengan agregat Kelas 7/8/Seluruh), dan satu tab per kelas lengkap dengan rata-rata, nilai akhir, dan status tuntas.
 - **Export Rekap Jurnal Kelas** (PDF/Excel) per kelas, jenjang, atau semua; per bulan atau semester.
 
+## Spreadsheet guru (sinkron dua arah)
+
+- Setiap pengaturan mapel guru punya satu Google Sheet berformat **Tracker Nilai** (Pengaturan, Rekap, tab per kelas, rumus otomatis), dibagikan ke email guru.
+- Isian di web langsung ditulis ke Sheet. Isian di Sheet ditarik ke web saat web dibuka dan setiap 10 menit.
+- Tugas baru boleh ditambah dari web atau dari Sheet (kode baris 6: `F:1`, `S:1`, `P:1`, `ATS`, `ASAS`). Hapus tugas lewat web.
+- Rumus Nilai Akhir di Sheet diuji silang dan hasilnya sama dengan perhitungan web.
+
 ## Isi repo
 
 | File | Fungsi |
@@ -34,6 +41,7 @@ Portal nilai, jurnal kelas, dan checklist tugas siswa untuk kelas 7A–7G dan 8A
 | `index.html` | Pembungkus GitHub Pages yang memuat aplikasi Apps Script |
 | `apps-script/Code.gs` | Backend Google Apps Script (database 9 tab, API, kalkulasi, keamanan) |
 | `apps-script/Index.html` | Tampilan aplikasi |
+| `apps-script/Sinkron.gs` | Sinkron dua arah Spreadsheet guru <-> web |
 | `PANDUAN.md` | Cara pasang & pemeliharaan |
 | `SPEC.md` | Spesifikasi teknis & kontrak API |
 | `test/` | Tes otomatis (`node test/run.js`) dan uji end-to-end dengan data palsu |

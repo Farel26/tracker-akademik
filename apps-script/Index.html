@@ -305,6 +305,9 @@ table.gb{border-collapse:separate;border-spacing:0;font-size:13.5px;min-width:10
 .legend4>div{display:flex;gap:8px;align-items:center;font-size:12.5px;font-weight:600}
 .msg{background:#f0f9ff;border:1px solid #bae6fd;border-radius:14px;padding:10px 12px;font-size:14px;color:#075985;margin-bottom:8px}
 
+/* Spreadsheet sinkron */
+.sheetbox{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:14px;padding:12px 14px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:14px}
+.sheetbox b{color:#166534}
 /* Tour */
 #tour{position:fixed;inset:0;z-index:100}
 #tour .shade{position:absolute;border-radius:14px;box-shadow:0 0 0 9999px rgba(15,23,42,.62);transition:all .25s ease;pointer-events:none}
@@ -805,7 +808,7 @@ function viewDashboard(){
   if(r8.length>0) body+=tr(Object.assign({label:'Seluruh Kelas 8'},aggRekap(r8)));
   if(rows.length>1) body+=tr(Object.assign({label:'Seluruh Kelas'},ag));
   var jt=(d.jurnalTerakhir||[]).map(function(j){ return '<div class="jcard" style="margin-bottom:10px"><div class="meta"><span class="badge b-info">Kelas '+esc(j.class_id)+'</span><span>'+esc(tglPendek(j.tanggal))+'</span><span>Pertemuan ke-'+esc(j.pertemuan_ke)+'</span></div><h3>'+esc(j.bab_materi||'Tanpa judul materi')+'</h3><div class="small muted" style="white-space:pre-line">'+esc(j.ringkasan_kegiatan||'')+'</div></div>'; }).join('')||'<div class="empty">Belum ada jurnal pertemuan.</div>';
-  var actions='<button class="btn" style="background:#fff" data-act="modalExport" data-tour="export">'+ic('dl')+'Export Belum Mengumpulkan</button><button class="btn" style="background:#fff" data-act="bukuNilai">'+ic('dl')+'Export Buku Nilai</button><button class="btn ghost" data-act="cari">'+ic('search')+'Cari Siswa <kbd style="font:inherit;opacity:.7">Ctrl+K</kbd></button>';
+  var actions='<button class="btn" style="background:#fff" data-act="modalExport" data-tour="export">'+ic('dl')+'Export Belum Mengumpulkan</button><button class="btn" style="background:#fff" data-act="bukuNilai">'+ic('dl')+'Export Buku Nilai</button>'+(cfg&&cfg.sheet_url?'<a class="btn" style="background:#fff" href="'+esc(cfg.sheet_url)+'" target="_blank" rel="noopener">'+ic('out')+'Buka Spreadsheet</a>':'')+'<button class="btn ghost" data-act="cari">'+ic('search')+'Cari Siswa <kbd style="font:inherit;opacity:.7">Ctrl+K</kbd></button>';
   return heroHtml({title:'Dashboard Nilai & Tugas', desc:'Gambaran seluruh kelas yang Anda ampu untuk mata pelajaran '+esc(cfg.mata_pelajaran)+'. Pilih kelas untuk membuka ruang kerjanya.', pills:pills, kpis:kp, actions:actions})+
     '<div class="grid g84"><div class="card"><div class="head"><div><h2>Rekap per Kelas</h2><p class="sub">Klik baris kelas untuk membuka ruang kerja.</p></div><span class="badge b-info">KKTP '+esc(cfg.kktp)+'</span></div>'+
     (rows.length?'<div class="tbl-wrap rtw"><table class="tbl rt"><thead><tr><th>Kelas</th><th class="num">Peserta Didik</th><th class="num">Rata-rata Nilai Akhir</th><th class="num">Tuntas</th><th class="num">Belum Tuntas</th><th class="num">Belum Ada Nilai</th><th class="num">% Tuntas</th><th class="num">Belum Mengumpulkan</th><th class="num">Terlambat</th></tr></thead><tbody>'+body+'</tbody></table></div>':'<div class="empty"><b>Belum ada kelas</b>Pilih kelas yang diampu di Pengaturan.</div>')+
@@ -1387,7 +1390,19 @@ function ringkasCfg(c){
     (bolehUbah(c)?'<button class="btn sm" data-act="cfgEdit" data-arg="'+esc(c.config_id)+'">'+ic('edit')+'Ubah</button><button class="btn sm bad icon" aria-label="Hapus pengaturan '+esc(c.mata_pelajaran)+'" data-act="cfgHapus" data-arg="'+esc(c.config_id)+'">'+ic('trash')+'</button>':'<span class="badge">Hanya lihat</span>')+'</div></div>'+
     '<div class="row" style="gap:6px 8px;margin-bottom:10px">'+listKelas(c.kelas_diampu).map(function(k){ return '<span class="badge b-info">'+esc(k)+'</span>'; }).join('')+'</div>'+
     '<div class="small" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px 14px"><span><span class="muted">KKTP</span> <b>'+esc(c.kktp)+'</b></span><span><span class="muted">Belum mengumpulkan = 0</span> <b>'+(isT(c.bm_dihitung_nol)?'Ya':'Tidak')+'</b></span><span><span class="muted">Nilai tampil ke siswa</span> <b>'+(isT(c.tampilkan_nilai_siswa)?'Ya':'Tidak')+'</b></span></div>'+
-    '<div class="small muted" style="margin-top:8px">Bobot: '+KATEGORI.map(function(k){ return KAT_SHORT[k]+' '+(Number(c['bobot_'+k])||0)+'%'; }).join(' · ')+'</div></div>';
+    '<div class="small muted" style="margin-top:8px">Bobot: '+KATEGORI.map(function(k){ return KAT_SHORT[k]+' '+(Number(c['bobot_'+k])||0)+'%'; }).join(' · ')+'</div>'+sheetBlok(c)+'</div>';
+}
+function sheetBlok(c){
+  if(!bolehUbah(c) && !c.sheet_url) return '';
+  return '<div class="sheetbox"><div><b>Spreadsheet Tracker Nilai</b><div class="small muted">'+(c.sheet_url?'Tersinkron dua arah: isian di Spreadsheet masuk ke web, isian di web masuk ke Spreadsheet.':'Belum dibuat. Spreadsheet berformat Tracker Nilai akan dibagikan ke '+esc(c.email_guru||'guru')+'.')+'</div></div><div class="row">'+
+    (c.sheet_url?'<a class="btn sm" href="'+esc(c.sheet_url)+'" target="_blank" rel="noopener">'+ic('out')+'Buka Spreadsheet</a>':'')+
+    (bolehUbah(c)?'<button class="btn sm" data-act="sheetSinkron" data-arg="'+esc(c.config_id)+'">'+ic('sync')+(c.sheet_url?'Sinkron sekarang':'Buat Spreadsheet')+'</button>':'')+'</div></div>';
+}
+function sheetSinkron(id, el){
+  if(el){ el.disabled=true; var old=el.innerHTML; el.textContent='Menyinkronkan…'; }
+  flushAll().then(function(){ return call('sheetSinkron',{config_id:id}); }).then(function(r){
+    return call('bootstrap').then(function(b){ S.boot=b; S.konf=b.konfigurasi||[]; S.kcache={}; S.dashKey=null; S.K=null; render(); toast('Spreadsheet tersinkron.','ok'); });
+  }).catch(function(e){ if(el){ el.disabled=false; el.innerHTML=old; } toast('Sinkron belum berhasil: '+pesanErr(e),'err'); });
 }
 function cfgEditor(c){
   var baru=!c; c=c||{mata_pelajaran:'',kelas_diampu:[],kktp:75,bm_dihitung_nol:false,tampilkan_nilai_siswa:false};
@@ -1766,6 +1781,7 @@ function bukaKelasWs(id, sub){
   flushNilai(); S.tab='kelas'; S.kelasId=id; S.sub=sub||'ringkasan'; S.K=S.kcache[S.cid+'|'+id]||null; renderNav(); render(); window.scrollTo(0,0);
 }
 var ACT = {
+  sheetSinkron:function(a,el){ sheetSinkron(a,el); },
   bukuNilai:function(a,el){ bukuNilai(a,el); }, modalImpor:modalImpor, modalRekapJurnal:modalRekapJurnal,
   modalPulih:modalPulih, pulihTugas:pulihTugas,
   lmode:function(a){ LS.set('ta_lmode',a); renderLogin(); },

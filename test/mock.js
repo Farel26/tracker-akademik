@@ -9,6 +9,8 @@ var fs = require('fs');
 var path = require('path');
 var vm = require('vm');
 
+var MTIME = 0;
+function sentuh_(ss) { if (ss) ss.mtime = MTIME = Math.max(Date.now(), MTIME + 1); }
 function MockSheet(ss, name) {
   this.ss = ss; this.name = name; this.data = []; this.reads = 0; this.writes = 0; this.frozen = 0;
 }
@@ -28,6 +30,8 @@ MockSheet.prototype._lastCol = function () {
 MockSheet.prototype.getLastRow = function () { return this._lastRow(); };
 MockSheet.prototype.getLastColumn = function () { return this._lastCol(); };
 MockSheet.prototype.getMaxRows = function () { return 1000; };
+MockSheet.prototype.getMaxColumns = function () { return Math.max(26, this._lastCol()); };
+MockSheet.prototype.clear = function () { this.data = []; this.writes++; sentuh_(this.ss); return this; };
 MockSheet.prototype.setFrozenRows = function (n) { this.frozen = n; };
 MockSheet.prototype.getName = function () { return this.name; };
 MockSheet.prototype.getDataRange = function () {
@@ -37,11 +41,11 @@ MockSheet.prototype.getDataRange = function () {
 };
 MockSheet.prototype.getRange = function (r, c, nr, nc) { return new MockRange(this, r, c, nr || 1, nc || 1); };
 MockSheet.prototype.appendRow = function (arr) {
-  this.writes++;
+  this.writes++; sentuh_(this.ss);
   var r = this._lastRow();
   this.data[r] = arr.slice();
 };
-MockSheet.prototype.deleteRow = function (n) { this.writes++; this.data.splice(n - 1, 1); };
+MockSheet.prototype.deleteRow = function (n) { this.writes++; sentuh_(this.ss); this.data.splice(n - 1, 1); };
 
 function MockRange(sh, r, c, nr, nc) { this.sh = sh; this.r = r; this.c = c; this.nr = nr; this.nc = nc; }
 MockRange.prototype.getValues = function () {
@@ -64,21 +68,23 @@ MockRange.prototype.setValues = function (vals) {
     var tr = self.sh.data[self.r - 1 + i] = self.sh.data[self.r - 1 + i] || [];
     row.forEach(function (v, j) { tr[self.c - 1 + j] = v; });
   });
-  this.sh.writes++;
+  this.sh.writes++; sentuh_(this.sh.ss);
   return this;
 };
 MockRange.prototype.setValue = function (v) { return this.setValues([[v]]); };
+MockRange.prototype.getValue = function () { return this.getValues()[0][0]; };
 MockRange.prototype.setNumberFormat = function () { return this; };
 MockRange.prototype.setFontWeight = function () { return this; };
 MockRange.prototype.clearContent = function () { this.sh.writes++; return this; };
 
 function MockSpreadsheet(id, name) {
-  this.id = id; this.name = name; this.sheets = [new MockSheet(this, 'Sheet1')];
+  this.id = id; this.name = name; this.mtime = 0; this.named = {}; this.sheets = [new MockSheet(this, 'Sheet1')];
 }
 MockSpreadsheet.prototype.getId = function () { return this.id; };
 MockSpreadsheet.prototype.getName = function () { return this.name; };
 MockSpreadsheet.prototype.getUrl = function () { return 'https://docs.google.com/spreadsheets/d/' + this.id + '/edit'; };
 MockSpreadsheet.prototype.getSheetByName = function (n) { return this.sheets.filter(function (s) { return s.name === n; })[0] || null; };
+MockSpreadsheet.prototype.setNamedRange = function (n, r) { this.named[n] = r; };
 MockSpreadsheet.prototype.getSheets = function () { return this.sheets.slice(); };
 MockSpreadsheet.prototype.insertSheet = function (n) { var s = new MockSheet(this, n); this.sheets.push(s); return s; };
 MockSpreadsheet.prototype.deleteSheet = function (s) { this.sheets = this.sheets.filter(function (x) { return x !== s; }); };
@@ -100,8 +106,23 @@ function buatDunia() {
   var lockStat = { dipakai: 0, bersarang: 0 };
 
   var SpreadsheetApp = {
+    flush: function () {},
     create: function (nama) { var id = 'MOCKDB' + (++counter); var ss = new MockSpreadsheet(id, nama); spreadsheets[id] = ss; return ss; },
     openById: function (id) { if (!spreadsheets[id]) throw new Error('Spreadsheet tidak ditemukan: ' + id); return spreadsheets[id]; }
+  };
+  var drive = { folders: [], editors: {}, triggers: [] };
+  var DriveApp = {
+    getFileById: function (id) {
+      var ss = spreadsheets[id]; if (!ss) throw new Error('File tidak ditemukan: ' + id);
+      return { getLastUpdated: function () { return new Date(ss.mtime || 0); }, moveTo: function (f) { ss.folder = f.nama; },
+        addEditor: function (e) { (drive.editors[id] = drive.editors[id] || []).push(e); }, getUrl: function () { return ss.getUrl(); } };
+    },
+    getFoldersByName: function (n) { var l = drive.folders.filter(function (f) { return f.nama === n; }); var i = 0; return { hasNext: function () { return i < l.length; }, next: function () { return l[i++]; } }; },
+    createFolder: function (n) { var f = { nama: n }; drive.folders.push(f); return f; }
+  };
+  var ScriptApp = {
+    getProjectTriggers: function () { return drive.triggers.map(function (h) { return { getHandlerFunction: function () { return h; } }; }); },
+    newTrigger: function (h) { var b = { timeBased: function () { return b; }, everyMinutes: function () { return b; }, create: function () { drive.triggers.push(h); } }; return b; }
   };
   var CacheService = {
     getScriptCache: function () {
@@ -160,13 +181,15 @@ function buatDunia() {
     }
   };
 
-  var sandbox = { SpreadsheetApp: SpreadsheetApp, CacheService: CacheService, PropertiesService: PropertiesService, LockService: LockService,
+  var sandbox = { DriveApp: DriveApp, ScriptApp: ScriptApp, SpreadsheetApp: SpreadsheetApp, CacheService: CacheService, PropertiesService: PropertiesService, LockService: LockService,
     Utilities: Utilities, Logger: Logger, HtmlService: HtmlService, console: console };
   var ctx = vm.createContext(sandbox);
   var kode = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8');
   vm.runInContext(kode, ctx, { filename: 'Code.gs' });
+  var sinkron = path.join(__dirname, '..', 'apps-script', 'Sinkron.gs');
+  if (fs.existsSync(sinkron)) vm.runInContext(fs.readFileSync(sinkron, 'utf8'), ctx, { filename: 'Sinkron.gs' });
 
-  return { ctx: ctx, spreadsheets: spreadsheets, props: props, cacheStore: cacheStore, logs: logs, jam: jam, lockStat: lockStat,
+  return { drive: drive, ctx: ctx, spreadsheets: spreadsheets, props: props, cacheStore: cacheStore, logs: logs, jam: jam, lockStat: lockStat,
     SpreadsheetApp: SpreadsheetApp };
 }
 
