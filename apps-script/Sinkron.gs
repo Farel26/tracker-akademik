@@ -382,7 +382,7 @@ function sgFormatTab_(sh, cols, n, lastCol) {
     cols.forEach(function (sp) {
       var a = sgA1_(r0, sp.col);
       sel(sp.col).setDataValidation(dvNilai);
-      aturan.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND(ISNUMBER(' + a + '),' + a + '<KKTP)').setBackground('#FEE2E2').setFontColor('#B91C1C').setRanges([sel(sp.col)]).build());
+      aturan.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND(ISNUMBER(' + a + '),' + a + '<INDIRECT("KKTP"))').setBackground('#FEE2E2').setFontColor('#B91C1C').setRanges([sel(sp.col)]).build());
       if (sp.statusCol) {
         var st = sgA1_(r0, sp.statusCol);
         sel(sp.statusCol).setDataValidation(dvStatus);
@@ -397,7 +397,7 @@ function sgFormatTab_(sh, cols, n, lastCol) {
     });
     aturan.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('Tuntas').setBackground('#D1FAE5').setFontColor('#047857').setRanges([sel(8)]).build());
     aturan.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('Belum Tuntas').setBackground('#FEE2E2').setFontColor('#B91C1C').setRanges([sel(8)]).build());
-    aturan.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND(ISNUMBER(D' + r0 + '),D' + r0 + '<KKTP)').setFontColor('#B91C1C').setRanges([sh.getRange(r0, 4, n, 4)]).build());
+    aturan.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND(ISNUMBER(D' + r0 + '),D' + r0 + '<INDIRECT("KKTP"))').setFontColor('#B91C1C').setRanges([sh.getRange(r0, 4, n, 4)]).build());
     sh.setConditionalFormatRules(aturan);
   });
 }
@@ -722,3 +722,17 @@ function sinkronSemuaSheet() {
     sinkronAman_('berkala ' + cfg.config_id, function () { sgTarik_(cfg); });
   });
 }
+
+/** Jalankan dari editor bila perlu: tulis ulang semua Spreadsheet guru (setelah tarik perubahan). Bisa diulang. */
+function rapikanSemuaSheet() {
+  var mulai = Date.now(), n = 0;
+  var props = PropertiesService.getScriptProperties();
+  cfgList_().forEach(function (cfg) {
+    if (!cfg.sheet_id || Date.now() - mulai > SINKRON.BATAS_JALAN_MS) return;
+    if (props.getProperty('SGRAPI_' + cfg.config_id) === props.getProperty('SGRAPI_VERSI')) return;
+    sinkronAman_('rapikan ' + cfg.config_id, function () { sgTulisSemua_(cfg); n++; props.setProperty('SGRAPI_' + cfg.config_id, props.getProperty('SGRAPI_VERSI')); });
+  });
+  Logger.log('Dirapikan: ' + n + ' Spreadsheet.');
+}
+/** Mulai putaran rapikan baru (semua Sheet akan ditulis ulang oleh rapikanSemuaSheet). */
+function mulaiRapikanSemuaSheet() { PropertiesService.getScriptProperties().setProperty('SGRAPI_VERSI', String(Date.now())); rapikanSemuaSheet(); }
